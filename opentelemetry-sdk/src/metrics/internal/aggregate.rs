@@ -128,8 +128,44 @@ impl<T: Number> AggregateBuilder<T> {
         )
     }
 
-    /// Builds a precomputed sum aggregate function input and output.
-    pub(crate) fn precomputed_sum(
+    /// Builds a last-value aggregate function input and output for ObservableGauge.
+    /// Uses collect_and_reset even with Cumulative temporality to ensure only data points
+    /// from the current collection cycle are reported.
+    pub(crate) fn last_value_observable(&self) -> (impl Measure<T>, impl ComputeAggregation) {
+        let lv_filter = Arc::new(LastValue::new());
+        let lv_agg = Arc::clone(&lv_filter);
+        let t = self.temporality;
+
+        (
+            self.filter(move |n, a: &[KeyValue]| lv_filter.measure(n, a)),
+            move |dest: Option<&mut dyn Aggregation>| {
+                let g = dest.and_then(|d| d.as_mut().downcast_mut::<Gauge<T>>());
+                let mut new_agg = if g.is_none() {
+                    Some(Gauge {
+                        data_points: vec![],
+                    })
+                } else {
+                    None
+                };
+                let g = g.unwrap_or_else(|| new_agg.as_mut().expect("present if g is none"));
+
+                match t {
+                    Some(Temporality::Delta) => {
+                        lv_agg.compute_aggregation_delta(&mut g.data_points)
+                    }
+                    _ => lv_agg.compute_aggregation_cumulative_observable(&mut g.data_points),
+                }
+
+                (g.data_points.len(), new_agg.map(|a| Box::new(a) as Box<_>))
+            },
+        )
+    }
+
+
+    /// Builds a precomputed sum aggregate function input and output for ObservableCounter/UpDownCounter.
+    /// Uses collect_and_reset even with Cumulative temporality to ensure only data points
+    /// from the current collection cycle are reported.
+    pub(crate) fn precomputed_sum_observable(
         &self,
         monotonic: bool,
     ) -> (impl Measure<T>, impl ComputeAggregation) {
@@ -141,7 +177,7 @@ impl<T: Number> AggregateBuilder<T> {
             self.filter(move |n, a: &[KeyValue]| s.measure(n, a)),
             move |dest: Option<&mut dyn Aggregation>| match t {
                 Some(Temporality::Delta) => agg_sum.delta(dest),
-                _ => agg_sum.cumulative(dest),
+                _ => agg_sum.cumulative_observable(dest),
             },
         )
     }
@@ -246,7 +282,7 @@ mod tests {
     fn precomputed_sum_aggregation() {
         for temporality in [Temporality::Delta, Temporality::Cumulative] {
             let (measure, agg) =
-                AggregateBuilder::<u64>::new(Some(temporality), None).precomputed_sum(true);
+                AggregateBuilder::<u64>::new(Some(temporality), None).precomputed_sum_observable(true);
             let mut a = Sum {
                 data_points: vec![
                     DataPoint {

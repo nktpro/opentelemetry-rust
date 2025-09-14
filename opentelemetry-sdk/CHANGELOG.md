@@ -2,6 +2,8 @@
 
 ## vNext
 
+- *Bug fix*: Observable instruments (ObservableGauge, ObservableCounter, ObservableUpDownCounter) now properly drop data points from old attribute values when using Cumulative temporality. This ensures that only data points measured in the current collection cycle are reported, fixing the attribute leakage issue. [#2213](https://github.com/open-telemetry/opentelemetry-rust/issues/2213)
+
 ## 0.27.0
 
 Released 2024-Nov-11

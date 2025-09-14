@@ -85,4 +85,19 @@ impl<T: Number> LastValue<T> {
                 exemplars: vec![],
             });
     }
+
+    /// For Observable instruments, we need to use collect_and_reset even with Cumulative temporality
+    /// to ensure only data points from the current collection cycle are reported
+    pub(crate) fn compute_aggregation_cumulative_observable(&self, dest: &mut Vec<DataPoint<T>>) {
+        let t = SystemTime::now();
+        let prev_start = self.start.lock().map(|start| *start).unwrap_or(t);
+        self.value_map
+            .collect_and_reset(dest, |attributes, aggr| DataPoint {
+                attributes,
+                start_time: Some(prev_start),
+                time: Some(t),
+                value: aggr.value.get_value(),
+                exemplars: vec![],
+            });
+    }
 }

@@ -84,7 +84,10 @@ impl<T: Number> PrecomputedSum<T> {
         )
     }
 
-    pub(crate) fn cumulative(
+
+    /// For Observable instruments, we need to use collect_and_reset even with Cumulative temporality
+    /// to ensure only data points from the current collection cycle are reported
+    pub(crate) fn cumulative_observable(
         &self,
         dest: Option<&mut dyn Aggregation>,
     ) -> (usize, Option<Box<dyn Aggregation>>) {
@@ -107,7 +110,7 @@ impl<T: Number> PrecomputedSum<T> {
         let prev_start = self.start.lock().map(|start| *start).unwrap_or(t);
 
         self.value_map
-            .collect_readonly(&mut s_data.data_points, |attributes, aggr| DataPoint {
+            .collect_and_reset(&mut s_data.data_points, |attributes, aggr| DataPoint {
                 attributes,
                 start_time: Some(prev_start),
                 time: Some(t),
