@@ -501,11 +501,23 @@ fn aggregate_fn<T: Number>(
     match agg {
         Aggregation::Default => aggregate_fn(b, &default_aggregation_selector(kind), kind),
         Aggregation::Drop => Ok(None),
-        Aggregation::LastValue => Ok(Some(box_val(b.last_value()))),
+        Aggregation::LastValue => {
+            match kind {
+                InstrumentKind::Gauge => Ok(Some(box_val(b.last_value()))),
+                // ObservableGauge uses collect_and_reset even with Cumulative temporality
+                // to ensure only data points from the current collection cycle are reported
+                InstrumentKind::ObservableGauge => Ok(Some(box_val(b.last_value_observable()))),
+                _ => Err(MetricError::Other(format!("LastValue aggregation is only available for Gauge or ObservableGauge, but not for {kind:?}")))
+            }
+        }
         Aggregation::Sum => {
             let fns = match kind {
-                InstrumentKind::ObservableCounter => box_val(b.precomputed_sum(true)),
-                InstrumentKind::ObservableUpDownCounter => box_val(b.precomputed_sum(false)),
+                // ObservableCounter uses collect_and_reset even with Cumulative temporality
+                // to ensure only data points from the current collection cycle are reported
+                InstrumentKind::ObservableCounter => box_val(b.precomputed_sum_observable(true)),
+                // ObservableUpDownCounter uses collect_and_reset even with Cumulative temporality
+                // to ensure only data points from the current collection cycle are reported
+                InstrumentKind::ObservableUpDownCounter => box_val(b.precomputed_sum_observable(false)),
                 InstrumentKind::Counter | InstrumentKind::Histogram => box_val(b.sum(true)),
                 _ => box_val(b.sum(false)),
             };
@@ -521,6 +533,9 @@ fn aggregate_fn<T: Number>(
                     | InstrumentKind::ObservableUpDownCounter
                     | InstrumentKind::ObservableGauge
             );
+            // TODO implement: observable instruments should not report data points on every collect
+            // from SDK: For asynchronous instruments with Delta or Cumulative aggregation temporality,
+            // MetricReader.Collect MUST only receive data points with measurements recorded since the previous collection
             Ok(Some(box_val(b.explicit_bucket_histogram(
                 boundaries.to_vec(),
                 *record_min_max,
